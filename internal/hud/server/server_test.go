@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -493,4 +494,30 @@ func TestRequireTokenBypassedWhenDisabled(t *testing.T) {
 	// No token sent; auth is disabled via env var, so request should pass.
 	status, _ := f.routerReq(http.MethodGet, "/api/view", nil)
 	require.Equal(t, http.StatusOK, status)
+}
+
+// TestViewWebsocketRefusedWithoutCSRF guards the strict upgrade check: a
+// non-browser client sends no Origin header, and that alone must not open the
+// HUD stream. Only ?csrf=<token from /api/websocket_token> may.
+func TestViewWebsocketRefusedWithoutCSRF(t *testing.T) {
+	f := newTestFixture(t)
+	f.setToken(testToken)
+	srv := httptest.NewServer(f.serv.Router())
+	t.Cleanup(srv.Close)
+	wsBase := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws/view"
+
+	for name, rawURL := range map[string]string{
+		"no csrf":    wsBase,
+		"wrong csrf": wsBase + "?csrf=not-the-token",
+	} {
+		t.Run(name, func(t *testing.T) {
+			conn, resp, err := websocket.DefaultDialer.Dial(rawURL, nil)
+			if conn != nil {
+				_ = conn.Close()
+			}
+			require.ErrorIs(t, err, websocket.ErrBadHandshake)
+			require.NotNil(t, resp)
+			require.Equal(t, http.StatusForbidden, resp.StatusCode)
+		})
+	}
 }
