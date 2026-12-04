@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -623,6 +624,55 @@ func TestHangOntoDeletedPodsWhenNoSibling(t *testing.T) {
 	f := newFixture(t)
 
 	ns := k8s.Namespace("ns")
+	job := f.buildK8sJob(ns, "job")
+
+	key := types.NamespacedName{Namespace: "some-ns", Name: "kd"}
+	kd := &v1alpha1.KubernetesDiscovery{
+		ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name},
+		Spec: v1alpha1.KubernetesDiscoverySpec{
+			Watches: []v1alpha1.KubernetesWatchRef{
+				{
+					UID:       string(job.UID),
+					Namespace: ns.String(),
+					Name:      job.Name,
+				},
+			},
+		},
+	}
+
+	f.injectK8sObjects(*kd, job)
+
+	f.Create(kd)
+	f.requireMonitorStarted(key)
+	// we should not have observed any pods yet
+	f.requireObservedPods(key, nil, nil)
+
+	podA := f.buildPod(ns, "pod-a", nil, nil)
+	podA.OwnerReferences = []metav1.OwnerReference{k8s.RuntimeObjToOwnerRef(job)}
+	podA.Status.Phase = v1.PodSucceeded
+	f.injectK8sObjects(*kd, podA)
+
+	f.requireObservedPods(key, ancestorMap{podA.UID: job.UID}, nil)
+
+	kCli := f.clients.MustK8sClient(clusterNN(*kd))
+	kCli.EmitPodDelete(podA)
+
+	f.requireObservedPods(key, ancestorMap{podA.UID: job.UID}, nil)
+
+	podB := f.buildPod(ns, "pod-b", nil, nil)
+	podB.OwnerReferences = []metav1.OwnerReference{k8s.RuntimeObjToOwnerRef(job)}
+	podB.Status.Phase = v1.PodRunning
+	f.injectK8sObjects(*kd, podB)
+	f.requireObservedPods(key, ancestorMap{podB.UID: job.UID}, nil)
+}
+
+// A Deployment scaled to zero deletes its pods gracefully, and a pod that
+// exits cleanly reaches the Succeeded phase. That pod is a stopped replica, not
+// a result, so it must not be kept: the resource has no pods.
+func TestLetGoOfDeletedReplicaSetPodWhenNoSibling(t *testing.T) {
+	f := newFixture(t)
+
+	ns := k8s.Namespace("ns")
 	dep, rs := f.buildK8sDeployment(ns, "dep")
 
 	key := types.NamespacedName{Namespace: "some-ns", Name: "kd"}
@@ -643,24 +693,23 @@ func TestHangOntoDeletedPodsWhenNoSibling(t *testing.T) {
 
 	f.Create(kd)
 	f.requireMonitorStarted(key)
-	// we should not have observed any pods yet
 	f.requireObservedPods(key, nil, nil)
 
 	podA := f.buildPod(ns, "pod-a", nil, rs)
+	f.injectK8sObjects(*kd, podA)
+	f.requireObservedPods(key, ancestorMap{podA.UID: rs.UID}, nil)
+
+	// the scale-down: SIGTERM, a clean exit, then the delete
 	podA.Status.Phase = v1.PodSucceeded
 	f.injectK8sObjects(*kd, podA)
-
-	f.requireObservedPods(key, ancestorMap{podA.UID: rs.UID}, nil)
+	f.requireState(key, func(kd *v1alpha1.KubernetesDiscovery) bool {
+		return kd != nil && len(kd.Status.Pods) == 1 && kd.Status.Pods[0].Phase == string(v1.PodSucceeded)
+	}, "pod-a never reached the Succeeded phase")
 
 	kCli := f.clients.MustK8sClient(clusterNN(*kd))
 	kCli.EmitPodDelete(podA)
 
-	f.requireObservedPods(key, ancestorMap{podA.UID: rs.UID}, nil)
-
-	podB := f.buildPod(ns, "pod-b", nil, rs)
-	podB.Status.Phase = v1.PodRunning
-	f.injectK8sObjects(*kd, podB)
-	f.requireObservedPods(key, ancestorMap{podB.UID: rs.UID}, nil)
+	f.requireObservedPods(key, nil, nil)
 }
 
 func TestNoHangOntoDeletedPodsWhenSiblingExists(t *testing.T) {
@@ -825,6 +874,18 @@ func (f *fixture) buildK8sDeployment(namespace k8s.Namespace, name string) (*app
 	}
 
 	return d, rs
+}
+
+// buildK8sJob creates a fake Job object.
+func (f *fixture) buildK8sJob(namespace k8s.Namespace, name string) *batchv1.Job {
+	return &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			UID:               types.UID(name + "-uid"),
+			Namespace:         namespace.String(),
+			Name:              name,
+			CreationTimestamp: apis.Now(),
+		},
+	}
 }
 
 // injectK8sObjects seeds objects in the fake K8s client for subsequent retrieval.

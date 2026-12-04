@@ -662,10 +662,16 @@ func (w *Reconciler) handlePodDelete(namespace k8s.Namespace, name string) {
 	}
 
 	// If the pod is in a completed state when it was deleted, we may still needs
-	// its status.  Hold onto it until we have more pods.
+	// its status (e.g., a Job whose pod was garbage-collected by a TTL).
+	// Hold onto it until we have more pods.
+	//
+	// A pod of a long-running workload (Deployment, StatefulSet, ...) is not a
+	// result to keep: it reaches a completed phase when it is deleted gracefully,
+	// e.g. when the workload is scaled to zero. Keeping it would report the
+	// resource as ready when it has no pods.
 	phase := matchedPod.Status.Phase
 	isCompleted := phase == v1.PodSucceeded || phase == v1.PodFailed
-	if isCompleted {
+	if isCompleted && !isOwnedByLongRunningController(matchedPod) {
 		w.deletedPods[matchedPodKey] = true
 	} else {
 		delete(w.knownPods, matchedPodKey)
@@ -683,6 +689,18 @@ func (w *Reconciler) handlePodDelete(namespace k8s.Namespace, name string) {
 
 		w.requeuer.Add(types.NamespacedName(watcherID))
 	}
+}
+
+// isOwnedByLongRunningController reports whether the pod's controller keeps its
+// pods running, so a completed pod of it is a stopped replica, not a result.
+func isOwnedByLongRunningController(pod *v1.Pod) bool {
+	for _, ref := range pod.OwnerReferences {
+		switch ref.Kind {
+		case "ReplicaSet", "StatefulSet", "DaemonSet", "ReplicationController":
+			return true
+		}
+	}
+	return false
 }
 
 func (w *Reconciler) manageOwnedObjects(ctx context.Context, nn types.NamespacedName, kd *v1alpha1.KubernetesDiscovery) error {
