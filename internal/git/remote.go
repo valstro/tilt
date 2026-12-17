@@ -4,7 +4,7 @@ import (
 	"os/exec"
 	"strings"
 
-	giturls "github.com/whilp/git-urls"
+	giturls "github.com/chainguard-dev/git-urls"
 )
 
 type GitRemote string

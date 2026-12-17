@@ -2,15 +2,14 @@
 
 module.exports = {
   stories: ['../src/**/*.stories.tsx'],
-  core: {
-    builder: 'webpack5'
-  },
+  framework: '@storybook/react-webpack5',
+  staticDirs: ['../public'],
   addons: [
-    '@storybook/addon-essentials',
+    '@storybook/addon-docs',
     '@storybook/preset-create-react-app'
   ],
   typescript: {
     // https://github.com/styleguidist/react-docgen-typescript/issues/356
-    reactDocgen: 'none',
+    reactDocgen: false,
   },
 };

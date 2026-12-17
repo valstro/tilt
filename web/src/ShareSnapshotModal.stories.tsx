@@ -3,12 +3,13 @@ import ReactModal from "react-modal"
 import ShareSnapshotModal from "./ShareSnapshotModal"
 import { nResourceView } from "./testdata"
 
-ReactModal.setAppElement("#root")
+ReactModal.setAppElement("#storybook-root")
 
 let handleClose = () => console.log("close")
 
 const offlineSnapshot = () => {
-  const anchorEl: HTMLElement | null = document.body.querySelector("#root")
+  const anchorEl: HTMLElement | null =
+    document.body.querySelector("#storybook-root")
   return (
     <ShareSnapshotModal
       getSnapshot={() => ({ view: nResourceView(1) })}
