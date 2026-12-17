@@ -1,4 +1,4 @@
-import { Story } from "@storybook/react"
+import { StoryFn } from "@storybook/react-webpack5"
 import React from "react"
 import StarredResourceBar, { ResourceNameAndStatus } from "./StarredResourceBar"
 import { Color } from "./style-helpers"
@@ -20,7 +20,7 @@ type StoryProps = {
   resources: ResourceNameAndStatus[]
   selectedResource?: string
 }
-const Template: Story<StoryProps> = (args) => (
+const Template: StoryFn<StoryProps> = (args) => (
   <StarredResourceBar
     resources={args.resources}
     unstar={(n) => {}}

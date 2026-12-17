@@ -91,7 +91,7 @@ test-js-ci:
 	@if scripts/ci-has-web-changes.sh; then $(MAKE) test-js; else echo "No web changes, skipping tests"; fi
 
 test-storybook:
-	cd web && yarn start-storybook --ci --smoke-test
+	cd web && yarn storybook --ci --smoke-test
 
 goimports:
 	goimports -w -l $(GOIMPORTS_LOCAL_ARG) cmd/ integration/ internal/ pkg/
